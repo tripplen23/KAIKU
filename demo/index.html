@@ -1,0 +1,1023 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KAIKU — Baltic Subsea Cable Anomaly &amp; Anchor-Drag Live Demo</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<style>
+  :root {
+    --bg: #070b10;
+    --panel: rgba(11, 16, 24, 0.88);
+    --panel-border: rgba(148, 163, 184, 0.16);
+    --text: #e6edf5;
+    --muted: #8b9bb0;
+    --teal: #2dd4bf;
+    --emerald: #00e5a0;
+    --magenta: #e879f9;
+    --crimson: #ff2a4b;
+    --amber: #f5b82e;
+    --blue: #4da6ff;
+    --slate: #8397ad;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--sans); }
+  #map { position: absolute; inset: 0; background: #080c10; }
+  .leaflet-container { background: #080c10 !important; font-family: var(--sans); }
+  .leaflet-tile-pane { filter: brightness(0.72) contrast(1.25) saturate(1.15); }
+  .leaflet-control-attribution {
+    background: rgba(8, 12, 18, 0.78) !important; color: #7a8b9e !important;
+    font-size: 10px !important; backdrop-filter: blur(8px);
+    border-top-left-radius: 8px; padding: 2px 8px !important;
+  }
+  .leaflet-control-attribution a { color: #9fb3c8 !important; }
+  .leaflet-control-zoom { border: 1px solid var(--panel-border) !important; border-radius: 10px !important; overflow: hidden; }
+  .leaflet-control-zoom a {
+    background: rgba(11, 16, 24, 0.88) !important; color: var(--text) !important;
+    border-bottom: 1px solid var(--panel-border) !important;
+  }
+  .leaflet-control-zoom a:hover { background: rgba(30, 41, 59, 0.95) !important; }
+
+  /* Top-left brand badge */
+  .brand-pill {
+    position: absolute; top: 16px; left: 16px; z-index: 1000;
+    display: flex; align-items: center; gap: 10px;
+    background: var(--panel); border: 1px solid var(--panel-border);
+    backdrop-filter: blur(12px); border-radius: 12px; padding: 10px 14px;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+  }
+  .brand-dot {
+    width: 10px; height: 10px; border-radius: 50%; background: var(--emerald);
+    box-shadow: 0 0 12px var(--emerald); animation: pulse-ok 2s infinite;
+  }
+  .brand-title { font-weight: 700; font-size: 15px; letter-spacing: 0.6px; }
+  .brand-sub { font-size: 11px; color: var(--muted); font-family: var(--mono); }
+  @keyframes pulse-ok { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+
+  /* Top-center Varjolaivasto-style HUD pill */
+  .hud-pill {
+    position: absolute; top: 16px; left: 50%; transform: translateX(-50%); z-index: 1000;
+    display: flex; align-items: center; gap: 16px;
+    background: rgba(10, 15, 22, 0.86); border: 1px solid var(--panel-border);
+    backdrop-filter: blur(14px); border-radius: 999px; padding: 8px 18px;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6); font-family: var(--mono); font-size: 13px;
+  }
+  .hud-item { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .hud-sep { width: 1px; height: 16px; background: rgba(148, 163, 184, 0.2); }
+  .hud-val { font-weight: 700; }
+  .hud-alert { color: var(--crimson); }
+  .hud-ok { color: var(--emerald); }
+  .hud-amber { color: var(--amber); }
+
+  /* Right-side Alert System & Telemetry Dashboard */
+  .dashboard {
+    position: absolute; top: 16px; right: 16px; bottom: 72px; width: 360px; z-index: 1000;
+    background: var(--panel); border: 1px solid var(--panel-border);
+    backdrop-filter: blur(16px); border-radius: 16px;
+    box-shadow: 0 14px 44px rgba(0, 0, 0, 0.65);
+    display: flex; flex-direction: column; overflow: hidden;
+    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
+  }
+  .dashboard.hidden {
+    transform: translateX(calc(100% + 28px));
+    opacity: 0;
+    pointer-events: none;
+  }
+  .dash-header {
+    padding: 14px 16px; border-bottom: 1px solid var(--panel-border);
+    display: flex; align-items: center; justify-content: space-between;
+    transition: background 0.35s ease, border-color 0.35s ease;
+  }
+  .dash-header.alert-active {
+    background: linear-gradient(135deg, rgba(255, 42, 75, 0.24), rgba(14, 18, 28, 0.92));
+    border-bottom-color: rgba(255, 42, 75, 0.45);
+  }
+  .alert-title-wrap { display: flex; align-items: center; gap: 10px; }
+  .alert-tri {
+    width: 30px; height: 30px; border-radius: 8px;
+    display: grid; place-items: center; font-size: 16px;
+    background: rgba(0, 229, 160, 0.14); color: var(--emerald); border: 1px solid rgba(0, 229, 160, 0.35);
+  }
+  .dash-header.alert-active .alert-tri {
+    background: rgba(255, 42, 75, 0.22); color: var(--crimson); border-color: var(--crimson);
+    animation: warn-flash 1.1s infinite;
+  }
+  @keyframes warn-flash {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(255, 42, 75, 0.55); }
+    50% { box-shadow: 0 0 16px 3px rgba(255, 42, 75, 0.65); }
+  }
+  .dash-h-title { font-size: 13px; font-weight: 800; letter-spacing: 0.7px; text-transform: uppercase; white-space: nowrap; }
+  .dash-h-sub { font-size: 10.5px; color: var(--muted); font-family: var(--mono); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 205px; }
+  .status-badge {
+    font-family: var(--mono); font-size: 10px; font-weight: 700; padding: 4px 9px;
+    border-radius: 6px; letter-spacing: 0.6px; text-transform: uppercase;
+    white-space: nowrap; flex-shrink: 0;
+    background: rgba(0, 229, 160, 0.14); color: var(--emerald); border: 1px solid rgba(0, 229, 160, 0.35);
+  }
+  .status-badge.danger {
+    background: rgba(255, 42, 75, 0.2); color: #ff6b81; border-color: var(--crimson);
+  }
+  .status-badge.warn {
+    background: rgba(245, 184, 46, 0.16); color: var(--amber); border-color: rgba(245, 184, 46, 0.5);
+  }
+
+  .dash-body { padding: 12px 14px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 11px; }
+
+  /* Vessel switcher chips */
+  .vessel-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .v-tab {
+    background: rgba(255, 255, 255, 0.035); border: 1px solid var(--panel-border);
+    border-radius: 9px; padding: 6px 8px; cursor: pointer; text-align: left;
+    color: var(--muted); transition: all 0.18s ease;
+  }
+  .v-tab:hover { background: rgba(255, 255, 255, 0.07); color: var(--text); }
+  .v-tab.active { background: rgba(45, 212, 191, 0.12); border-color: rgba(45, 212, 191, 0.5); color: var(--text); }
+  .v-tab.active.susp { background: rgba(255, 42, 75, 0.15); border-color: rgba(255, 42, 75, 0.65); }
+  .v-tab-name { font-size: 10.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .v-tab-role { font-size: 9.5px; font-family: var(--mono); opacity: 0.85; margin-top: 2px; }
+
+  /* AIS data quality strip */
+  .ais-strip {
+    display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+    background: rgba(255, 255, 255, 0.025); border: 1px solid var(--panel-border);
+    border-radius: 8px; padding: 6px 9px; font-family: var(--mono); font-size: 10px; color: var(--muted);
+  }
+  .ais-chip {
+    background: rgba(45, 212, 191, 0.1); border: 1px solid rgba(45, 212, 191, 0.25);
+    color: #9beee3; border-radius: 4px; padding: 1px 6px;
+  }
+  .ais-chip.warn { background: rgba(255, 42, 75, 0.14); border-color: rgba(255, 42, 75, 0.4); color: #ff8a9a; }
+
+  /* Metrics grid */
+  .metrics-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .metric-card {
+    background: rgba(255, 255, 255, 0.03); border: 1px solid var(--panel-border);
+    border-radius: 10px; padding: 8px 10px;
+  }
+  .m-lbl { font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); font-family: var(--mono); }
+  .m-val { font-size: 15px; font-weight: 700; font-family: var(--mono); margin-top: 3px; color: var(--text); }
+  .m-sub { font-size: 10px; color: var(--muted); font-family: var(--mono); margin-top: 2px; }
+
+  /* ML + Anchor-Drag signature card */
+  .ml-box {
+    background: linear-gradient(135deg, rgba(0, 229, 160, 0.08), rgba(255, 42, 75, 0.08));
+    border: 1px solid rgba(0, 229, 160, 0.3); border-left: 3px solid var(--emerald);
+    border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 7px;
+  }
+  .ml-box.danger { border-color: rgba(255, 42, 75, 0.45); border-left-color: var(--crimson); }
+  .ml-row { display: flex; justify-content: space-between; align-items: baseline; font-family: var(--mono); font-size: 11.5px; }
+  .ml-k { color: var(--muted); }
+  .ml-v { font-weight: 700; }
+  .prob-bar-bg { width: 100%; height: 6px; background: rgba(255, 255, 255, 0.08); border-radius: 999px; overflow: hidden; }
+  .prob-bar-fill { height: 100%; width: 6%; border-radius: 999px; background: var(--emerald); transition: width 0.2s linear, background 0.2s ease; }
+
+  /* Live graphs */
+  .chart-card {
+    background: rgba(6, 10, 16, 0.72); border: 1px solid var(--panel-border);
+    border-radius: 10px; padding: 8px 10px;
+  }
+  .chart-hdr { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 5px; font-size: 10px; font-family: var(--mono); color: var(--muted); white-space: nowrap; }
+  .chart-leg { display: flex; gap: 8px; font-size: 9.5px; white-space: nowrap; flex-shrink: 0; }
+  .dot-leg { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 3px; vertical-align: middle; }
+  canvas.spark { width: 100%; height: 74px; display: block; }
+
+  /* Bottom playback & legend bar */
+  .bottom-bar {
+    position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 1000;
+    display: flex; align-items: center; gap: 10px;
+    background: var(--panel); border: 1px solid var(--panel-border);
+    backdrop-filter: blur(14px); border-radius: 999px; padding: 7px 14px;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.65); font-family: var(--mono); font-size: 12px;
+  }
+  .ctrl-btn {
+    background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.14);
+    color: var(--text); border-radius: 999px; padding: 5px 12px; cursor: pointer;
+    font-family: var(--mono); font-size: 11.5px; font-weight: 600; transition: all 0.15s ease;
+  }
+  .ctrl-btn:hover { background: rgba(45, 212, 191, 0.2); border-color: var(--teal); }
+  .ctrl-btn.primary { background: rgba(0, 229, 160, 0.18); border-color: var(--emerald); color: #99ffe0; }
+  .timeline-wrap { display: flex; align-items: center; gap: 8px; }
+  input[type="range"]#scrubber { width: 140px; accent-color: var(--teal); cursor: pointer; }
+  .legend-mini { display: flex; align-items: center; gap: 10px; font-size: 11px; color: var(--muted); padding-left: 6px; border-left: 1px solid var(--panel-border); }
+
+  /* Map custom markers */
+  .ship-mk { pointer-events: auto; }
+  .ship-pulse {
+    position: absolute; left: 50%; top: 50%; width: 42px; height: 42px;
+    margin: -21px 0 0 -21px; border-radius: 50%;
+    border: 2px solid var(--crimson); background: rgba(255, 42, 75, 0.24);
+    animation: radar-pulse 1.4s ease-out infinite; pointer-events: none;
+  }
+  @keyframes radar-pulse {
+    0% { transform: scale(0.45); opacity: 0.95; }
+    80% { transform: scale(2.1); opacity: 0; }
+    100% { transform: scale(2.1); opacity: 0; }
+  }
+  .map-tag {
+    display: inline-flex; align-items: center; gap: 5px; width: max-content;
+    background: rgba(8, 13, 22, 0.92); border: 1px solid rgba(148, 163, 184, 0.35);
+    border-radius: 6px; padding: 3px 9px; color: var(--text);
+    font: 600 10.5px/1.25 var(--mono); white-space: nowrap;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.72); pointer-events: none;
+    backdrop-filter: blur(8px);
+  }
+  .map-tag.exp { border-color: var(--emerald); color: #8dffdf; background: rgba(4, 28, 22, 0.94); }
+  .map-tag.alert { border-color: var(--crimson); border-left: 3px solid var(--crimson); color: #ff99aa; background: rgba(24, 8, 14, 0.95); }
+  .map-tag.cable {
+    background: rgba(8, 14, 22, 0.86); border: 1px solid rgba(45, 212, 191, 0.42);
+    color: var(--teal); font-size: 10px; padding: 2px 7px; border-radius: 5px;
+  }
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<!-- Brand -->
+<div class="brand-pill">
+  <div class="brand-dot" id="brand-dot"></div>
+  <div>
+    <div class="brand-title">KAIKU</div>
+    <div class="brand-sub">Baltic Cable Custody · ML v3 + 3-DOF Tier-2</div>
+  </div>
+</div>
+
+<!-- Varjolaivasto-style floating HUD -->
+<div class="hud-pill">
+  <div class="hud-item"><span>📡</span><span class="hud-val" id="hud-ships">8</span><span style="color:var(--muted)">vessels</span></div>
+  <div class="hud-sep"></div>
+  <div class="hud-item"><span class="hud-alert">⚠</span><span class="hud-val hud-alert" id="hud-alerts">0</span><span style="color:var(--muted)">ML anomaly</span></div>
+  <div class="hud-sep"></div>
+  <div class="hud-item"><span class="hud-amber">⚓</span><span class="hud-val hud-amber" id="hud-anchor">0</span><span style="color:var(--muted)">anchor-drag</span></div>
+  <div class="hud-sep"></div>
+  <div class="hud-item" style="color:var(--teal)" id="hud-clock">T+00:00</div>
+</div>
+
+<!-- Right-side Alert System & Live Telemetry Dashboard -->
+<aside class="dashboard">
+  <div class="dash-header" id="dash-header">
+    <div class="alert-title-wrap">
+      <div class="alert-tri" id="alert-tri">✓</div>
+      <div>
+        <div class="dash-h-title" id="dash-title">Alert System</div>
+        <div class="dash-h-sub" id="dash-sub">Monitoring Gulf of Finland corridors</div>
+      </div>
+    </div>
+    <div class="status-badge" id="status-badge">NORMAL</div>
+  </div>
+
+  <div class="dash-body">
+    <!-- Quick focus tabs -->
+    <div class="vessel-tabs">
+      <button class="v-tab active susp" data-vid="eagle">
+        <div class="v-tab-name">MT SHADOW EAGLE</div>
+        <div class="v-tab-role" style="color:#ff8a9a">⚓ Anchor-Drag</div>
+      </button>
+      <button class="v-tab" data-vid="finn">
+        <div class="v-tab-name">MV FINNLINE</div>
+        <div class="v-tab-role" style="color:#8dffdf">✓ Normal</div>
+      </button>
+      <button class="v-tab" data-vid="yield">
+        <div class="v-tab-name">MV NORDIC YIELD</div>
+        <div class="v-tab-role" style="color:#ffd166">↓ Slowdown</div>
+      </button>
+    </div>
+
+    <!-- AIS Data Quality Strip -->
+    <div class="ais-strip" id="ais-strip">
+      <span id="ais-mmsi">MMSI 518998865</span>
+      <span class="ais-chip" id="ais-navstat">navStat 0 · Under way</span>
+      <span class="ais-chip">Δt 60s · HDG OK</span>
+    </div>
+
+    <!-- Vx, Vy, SOG, COG/HDG Numbers (from sketch!) -->
+    <div class="metrics-grid">
+      <div class="metric-card">
+        <div class="m-lbl">Velocity (Vx, Vy)</div>
+        <div class="m-val" id="m-vxvy">-11.4, -4.1 kn</div>
+        <div class="m-sub" id="m-exp-vxvy">ML Exp: -11.5, -4.0</div>
+      </div>
+      <div class="metric-card">
+        <div class="m-lbl">SOG / Inertia</div>
+        <div class="m-val" id="m-sog">12.1 kn</div>
+        <div class="m-sub" id="m-sog-sub">Expected: 12.2 kn</div>
+      </div>
+      <div class="metric-card">
+        <div class="m-lbl">COG vs Heading</div>
+        <div class="m-val" id="m-cog">250° / 250°</div>
+        <div class="m-sub" id="m-crab">Crab |HDG−COG|: 0.4°</div>
+      </div>
+      <div class="metric-card">
+        <div class="m-lbl">Cable &amp; Depth</div>
+        <div class="m-val" id="m-depth">52 m</div>
+        <div class="m-sub" id="m-cable">Estlink 2 · 1.8 km</div>
+      </div>
+    </div>
+
+    <!-- ML v3 + Tier-2 Physics Signature Card -->
+    <div class="ml-box" id="ml-box">
+      <div class="ml-row">
+        <span class="ml-k">Tier-1 ML Surprise</span>
+        <span class="ml-v" id="m-z" style="color:var(--emerald)">0.6σ (inside 95% CI)</span>
+      </div>
+      <div class="ml-row">
+        <span class="ml-k">Tier-2 Anchor-Drag</span>
+        <span class="ml-v" id="m-anchor-prob" style="color:var(--emerald)">LOW (4%)</span>
+      </div>
+      <div class="prob-bar-bg"><div class="prob-bar-fill" id="prob-fill"></div></div>
+      <div class="ml-row" style="font-size:10.5px">
+        <span class="ml-k" id="m-verdict">Normal transit — inertia matches flow</span>
+        <span class="ml-v" id="m-lead" style="color:var(--teal)">95% CI: 2.45σ</span>
+      </div>
+    </div>
+
+    <!-- Graph 1: SOG Actual vs ML Expected 95% CI -->
+    <div class="chart-card">
+      <div class="chart-hdr">
+        <span>SOG (kn): Actual vs ML Expected</span>
+        <div class="chart-leg">
+          <span><i class="dot-leg" style="background:var(--emerald)"></i>ML 95% CI</span>
+          <span><i class="dot-leg" style="background:var(--crimson)"></i>Actual</span>
+        </div>
+      </div>
+      <canvas id="chart-sog" class="spark" width="320" height="74"></canvas>
+    </div>
+
+    <!-- Graph 2: Crab Angle & ML Residual Z -->
+    <div class="chart-card">
+      <div class="chart-hdr">
+        <span>Crab |HDG−COG| (°) &amp; Surprise (σ)</span>
+        <div class="chart-leg">
+          <span><i class="dot-leg" style="background:var(--amber)"></i>Crab°</span>
+          <span><i class="dot-leg" style="background:#ff5c77"></i>Z-score</span>
+        </div>
+      </div>
+      <canvas id="chart-crab" class="spark" width="320" height="74"></canvas>
+    </div>
+  </div>
+</aside>
+
+<!-- Bottom Playback Controls -->
+<div class="bottom-bar">
+  <button class="ctrl-btn primary" id="btn-play">⏸ Pause</button>
+  <button class="ctrl-btn" id="btn-replay">↺ Replay</button>
+  <button class="ctrl-btn" id="btn-speed">1×</button>
+  <button class="ctrl-btn" id="btn-panel">◫ Hide Panel</button>
+  <div class="timeline-wrap">
+    <input type="range" id="scrubber" min="0" max="100" value="0" step="0.2">
+  </div>
+  <div class="legend-mini">
+    <span><i class="dot-leg" style="background:var(--teal)"></i>Subsea Cable</span>
+    <span><i class="dot-leg" style="background:var(--emerald)"></i>ML 95% CI</span>
+    <span><i class="dot-leg" style="background:var(--crimson)"></i>Anchor Drag</span>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script>
+(function () {
+  // 1. Sleek obsidian dark map (varjolaivasto.fi inspired) centered on Gulf of Finland
+  const map = L.map('map', {
+    center: [59.84, 25.18],
+    zoom: 9.25,
+    zoomSnap: 0.25,
+    zoomDelta: 0.5,
+    wheelDebounceTime: 40,
+    wheelPxPerZoomLevel: 90,
+    zoomControl: true
+  });
+
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+    maxZoom: 16,
+    attribution: '&copy; Esri, HERE, Garmin, OpenStreetMap · KAIKU Presentation Demo'
+  }).addTo(map);
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
+    maxZoom: 16,
+    opacity: 0.9,
+    pane: 'overlayPane'
+  }).addTo(map);
+
+  // 2. Glowing Subsea Cables (Estlink 2, C-Lion1, Estlink 1) & Pipeline (Balticconnector)
+  const CABLES = [
+    {
+      name: 'Estlink 2 (HVDC 650 MW)',
+      color: '#2dd4bf',
+      coords: [[60.29, 25.56], [60.06, 25.47], [59.85, 25.38], [59.64, 25.30], [59.43, 25.20]],
+      labelAt: [60.02, 25.45]
+    },
+    {
+      name: 'C-Lion1 (Telecom)',
+      color: '#2dd4bf',
+      coords: [[60.15, 24.94], [59.95, 24.85], [59.72, 24.48], [59.52, 23.95]],
+      labelAt: [59.66, 24.36]
+    },
+    {
+      name: 'Estlink 1 (HVDC)',
+      color: '#2dd4bf',
+      coords: [[60.16, 24.66], [59.88, 24.60], [59.45, 24.53]],
+      labelAt: [59.75, 24.57]
+    },
+    {
+      name: 'Balticconnector (Gas)',
+      color: '#e879f9',
+      coords: [[60.03, 24.02], [59.82, 24.16], [59.59, 24.12], [59.36, 24.07]],
+      labelAt: [59.56, 24.11]
+    }
+  ];
+
+  CABLES.forEach(c => {
+    // 5 km subsea protection corridor halo underneath primary HVDC cable
+    if (c.name.startsWith('Estlink 2')) {
+      L.polyline(c.coords, { color: c.color, weight: 22, opacity: 0.09, interactive: false }).addTo(map);
+    }
+    // Outer neon glow
+    L.polyline(c.coords, { color: c.color, weight: 8, opacity: 0.18, interactive: false }).addTo(map);
+    // Crisp dashed core (varjolaivasto.fi style)
+    L.polyline(c.coords, { color: c.color, weight: 2.6, opacity: 0.92, dashArray: '8 5', interactive: false }).addTo(map);
+    L.marker(c.labelAt, {
+      interactive: false,
+      icon: L.divIcon({
+        className: '',
+        html: `<div class="map-tag cable" style="border-color:${c.color}77;color:${c.color}">${c.name}</div>`,
+        iconSize: null, iconAnchor: [-8, 10]
+      })
+    }).addTo(map);
+  });
+
+  // 3. Varjolaivasto-style crisp 2D top-down ship hull SVG silhouette
+  function shipHullSvg(color, stroke, deck, headingDeg, lenPx, widPx) {
+    const w = Math.max(lenPx, widPx) + 8;
+    const cx = w / 2, cy = w / 2;
+    const hl = lenPx / 2, hw = widPx / 2;
+    // Pointed bow at top (0 deg = North), tapered hull, square stern, bridge deckhouse
+    const hull = `M ${cx} ${cy - hl}
+      L ${cx + hw * 0.78} ${cy - hl * 0.42}
+      L ${cx + hw} ${cy + hl * 0.65}
+      L ${cx + hw * 0.72} ${cy + hl}
+      L ${cx - hw * 0.72} ${cy + hl}
+      L ${cx - hw} ${cy + hl * 0.65}
+      L ${cx - hw * 0.78} ${cy - hl * 0.42} Z`;
+    const bridge = `M ${cx - hw * 0.56} ${cy + hl * 0.15}
+      h ${hw * 1.12} v ${hl * 0.42} h ${-hw * 1.12} Z`;
+    return `<svg width="${w}" height="${w}" viewBox="0 0 ${w} ${w}" style="overflow:visible;filter:drop-shadow(0 2px 5px rgba(0,0,0,0.85))">
+      <g transform="rotate(${headingDeg.toFixed(1)} ${cx} ${cy})">
+        <path d="${hull}" fill="${color}" stroke="${stroke}" stroke-width="1.35" stroke-linejoin="round"/>
+        <path d="${bridge}" fill="${deck}" stroke="${stroke}" stroke-width="0.8"/>
+      </g>
+    </svg>`;
+  }
+
+  // 4. Scenario Physics Generator (T = 0 .. 100 normalized => 20 minutes of simulated Baltic time)
+  // Helper: convert (kn, cogDeg) -> (dLat, dLon) per step
+  const COS_LAT = Math.cos(59.86 * Math.PI / 180);
+  function stepLatLon(lat, lon, sogKn, cogDeg, dtMin) {
+    const nm = sogKn * (dtMin / 60);
+    const rad = cogDeg * Math.PI / 180;
+    const dLat = (nm * Math.cos(rad)) / 60;
+    const dLon = (nm * Math.sin(rad)) / (60 * COS_LAT);
+    return [lat + dLat, lon + dLon];
+  }
+
+  function buildTrack(spec) {
+    const N = 260; // smooth 260 frames across 55-minute Baltic transit (long, clear trails!)
+    const dtMin = 55 / N;
+    const pts = [];
+    let lat = spec.startLat, lon = spec.startLon;
+    for (let i = 0; i <= N; i++) {
+      const p = i / N; // 0..1
+      const st = spec.eval(p);
+      const rad = st.cog * Math.PI / 180;
+      const vx = st.sog * Math.sin(rad);
+      const vy = st.sog * Math.cos(rad);
+      const expRad = st.expCog * Math.PI / 180;
+      const expVx = st.expSog * Math.sin(expRad);
+      const expVy = st.expSog * Math.cos(expRad);
+
+      // Forward inertia projection for visual ML Expected ellipse (clear separation when braking!)
+      const projMin = spec.id === 'eagle' ? 8.5 : 4.5;
+      const [expLat, expLon] = stepLatLon(lat, lon, st.expSog, st.expCog, projMin);
+      const [actProjLat, actProjLon] = stepLatLon(lat, lon, st.sog, st.cog, projMin);
+
+      pts.push({
+        p, lat, lon,
+        sog: st.sog, cog: st.cog, hdg: st.hdg,
+        vx, vy, expVx, expVy,
+        expSog: st.expSog, expCog: st.expCog,
+        expLat, expLon, actProjLat, actProjLon,
+        crab: Math.abs(st.hdg - st.cog),
+        z: st.z, anchorProb: st.anchorProb,
+        depth: st.depth, cableDistKm: st.cableDistKm,
+        isDropping: !!st.isDropping
+      });
+      const next = stepLatLon(lat, lon, st.sog, st.cog, dtMin);
+      lat = next[0]; lon = next[1];
+    }
+    return pts;
+  }
+
+  // Define 8 Baltic vessels (1 Suspicious Anchor-Drag, 1 Benign Slowdown, 6 Normal Fairway Transits)
+  const VESSELS = [
+    {
+      id: 'eagle',
+      mmsi: '518998865',
+      name: 'MT SHADOW EAGLE',
+      type: 'Aframax Tanker · 228 m',
+      role: 'suspicious',
+      color: '#8397ad',
+      len: 28, wid: 10,
+      cableName: 'Estlink 2',
+      startLat: 59.98, startLon: 25.78,
+      eval(p) {
+        // p < 0.32: normal transit (camera zooms in at p = 0.16, then 4s of normal motion before drop!)
+        if (p < 0.32) {
+          const cog = 250 + Math.sin(p * 12) * 0.6;
+          return {
+            sog: 12.2, expSog: 12.2, cog, expCog: 250, hdg: cog + 0.4,
+            z: 0.45 + Math.abs(Math.sin(p * 18)) * 0.25,
+            anchorProb: 0.04, depth: 56, cableDistKm: Math.max(1.2, (0.52 - p) * 16),
+            isDropping: false
+          };
+        }
+        // p >= 0.32: ANCHOR DROPPED UNDER ENGINE POWER — ~17s red abnormal phase!
+        const t = (p - 0.32) / 0.68;
+        const brake = Math.min(1, t * 4.0);
+        // Balanced heavy-tanker stick-slip sway (clearly visible on projector without sharp zigzags)
+        const wobble = Math.sin(t * 22) * 16 + Math.sin(t * 10.5) * 7;
+        const sog = 12.2 - brake * 7.6 + Math.sin(t * 20) * 0.55;
+        const cog = 250 + wobble * Math.min(1, t * 4.0);
+        const crab = 14.8 * Math.min(1, t * 3.2) + Math.sin(t * 15) * 1.4;
+        const hdg = cog + crab;
+        const expSog = 12.0 - t * 0.4;
+        const z = 1.2 + Math.min(1, t * 5) * 7.2 + Math.abs(Math.sin(t * 26)) * 0.8;
+        const anchorProb = Math.min(0.98, 0.12 + Math.min(1, t * 4.5) * 0.84);
+        const cableDistKm = Math.max(0.15, Math.abs(0.74 - p) * 9.5);
+        return {
+          sog, expSog, cog, expCog: 250, hdg,
+          z, anchorProb, depth: 52 - t * 6, cableDistKm,
+          isDropping: true
+        };
+      }
+    },
+    {
+      id: 'finn',
+      mmsi: '230982000',
+      name: 'MV FINNLINE',
+      type: 'Ro-Pax Ferry · 188 m',
+      role: 'normal',
+      color: '#4da6ff',
+      len: 24, wid: 9,
+      cableName: 'C-Lion1',
+      startLat: 60.09, startLon: 24.98,
+      eval(p) {
+        const cog = 192 - p * 10;
+        const sog = 14.2 + Math.sin(p * 10) * 0.15;
+        return {
+          sog, expSog: 14.2, cog, expCog: cog, hdg: cog + 0.3,
+          z: 0.35 + Math.abs(Math.sin(p * 14)) * 0.2,
+          anchorProb: 0.02, depth: 68, cableDistKm: 2.1, isDropping: false
+        };
+      }
+    },
+    {
+      id: 'yield',
+      mmsi: '245118000',
+      name: 'MV NORDIC YIELD',
+      type: 'Container · 162 m',
+      role: 'slowdown',
+      color: '#7b8fa6',
+      len: 23, wid: 8.5,
+      cableName: 'Estlink 1',
+      startLat: 59.70, startLon: 24.22,
+      eval(p) {
+        // Smooth benign engine slowdown (NO crab angle, NO stick-slip wobble!)
+        const slow = p < 0.35 ? 0 : Math.min(1, (p - 0.35) / 0.35);
+        const sog = 11.8 - slow * 4.8;
+        const expSog = 11.8 - slow * 3.6;
+        const cog = 72 + Math.sin(p * 5) * 0.8;
+        return {
+          sog, expSog, cog, expCog: cog, hdg: cog + 0.5, // straight heading -> LOW anchor drag!
+          z: 0.5 + (p > 0.35 && p < 0.65 ? 1.8 : 0.3),
+          anchorProb: 0.07 + (p > 0.35 && p < 0.65 ? 0.06 : 0),
+          depth: 64, cableDistKm: 1.9, isDropping: false
+        };
+      }
+    },
+    {
+      id: 'baltic1', name: 'MT BALTIC STAR', type: 'Cargo · 145 m', role: 'normal',
+      color: '#7b8fa6', len: 21, wid: 8, cableName: 'Estlink 2',
+      startLat: 59.78, startLon: 24.95,
+      eval(p) {
+        const cog = 74 + p * 6;
+        return { sog: 12.6, expSog: 12.6, cog, expCog: cog, hdg: cog + 0.4, z: 0.4, anchorProb: 0.02, depth: 72, cableDistKm: 3.4 };
+      }
+    },
+    {
+      id: 'baltic2', name: 'MV HELSINKI EXPRESS', type: 'Passenger · 175 m', role: 'normal',
+      color: '#4da6ff', len: 22, wid: 8.5, cableName: 'Estlink 1',
+      startLat: 59.54, startLon: 24.78,
+      eval(p) {
+        const cog = 8 + Math.sin(p * 4) * 2;
+        return { sog: 15.1, expSog: 15.1, cog, expCog: cog, hdg: cog - 0.3, z: 0.3, anchorProb: 0.01, depth: 62, cableDistKm: 4.0 };
+      }
+    },
+    {
+      id: 'baltic3', name: 'MV KOTKA TRADER', type: 'Cargo · 138 m', role: 'normal',
+      color: '#7b8fa6', len: 20, wid: 7.5, cableName: 'Estlink 2',
+      startLat: 60.11, startLon: 26.25,
+      eval(p) {
+        const cog = 252;
+        return { sog: 11.4, expSog: 11.4, cog, expCog: cog, hdg: cog + 0.5, z: 0.5, anchorProb: 0.03, depth: 48, cableDistKm: 6.2 };
+      }
+    },
+    {
+      id: 'baltic4', name: 'MV TALLINN CARRIER', type: 'Cargo · 152 m', role: 'normal',
+      color: '#7b8fa6', len: 21, wid: 8, cableName: 'C-Lion1',
+      startLat: 59.62, startLon: 25.95,
+      eval(p) {
+        const cog = 266;
+        return { sog: 12.0, expSog: 12.0, cog, expCog: cog, hdg: cog - 0.4, z: 0.4, anchorProb: 0.02, depth: 65, cableDistKm: 3.1 };
+      }
+    },
+    {
+      id: 'baltic5', name: 'MV PORVOO SHUTTLE', type: 'Tanker · 158 m', role: 'normal',
+      color: '#7b8fa6', len: 22, wid: 8, cableName: 'Estlink 2',
+      startLat: 60.16, startLon: 25.44,
+      eval(p) {
+        const cog = 212 + p * 8;
+        return { sog: 11.0, expSog: 11.0, cog, expCog: cog, hdg: cog + 0.6, z: 0.5, anchorProb: 0.03, depth: 44, cableDistKm: 2.8 };
+      }
+    }
+  ];
+
+  // Precompute all tracks
+  VESSELS.forEach(v => { v.track = buildTrack(v); });
+
+  // 5. Create Leaflet layers for each vessel
+  const overlays = {};
+  VESSELS.forEach(v => {
+    const trail = L.polyline([], {
+      color: v.color === '#4da6ff' ? '#4da6ff' : '#94a3b8',
+      weight: 2,
+      opacity: 0.48
+    }).addTo(map);
+
+    // Subtle predicted inertia arrow ahead of each vessel
+    const vecLine = L.polyline([], {
+      color: '#00e5a0', weight: 1.5,
+      dashArray: '4 4', opacity: 0.42, interactive: false
+    }).addTo(map);
+
+    const marker = L.marker([v.startLat, v.startLon], {
+      icon: L.divIcon({ className: 'ship-mk', html: '', iconSize: [36, 36], iconAnchor: [18, 18] }),
+      zIndexOffset: v.role === 'suspicious' ? 900 : 300
+    }).addTo(map);
+    marker.on('click', () => selectVessel(v.id));
+
+    overlays[v.id] = { trail, vecLine, marker };
+  });
+
+  // Dedicated ML Expected 95% CI + Deviation Vector overlay (HIDDEN during normal transit; appears on anomaly!)
+  const mlGroup = L.layerGroup().addTo(map);
+  const mlExpCircle = L.circle([59.9, 25.5], {
+    radius: 1750, color: '#00e5a0', weight: 2.2, dashArray: '5 4',
+    fillColor: '#00e5a0', fillOpacity: 0, opacity: 0, interactive: false
+  }).addTo(mlGroup);
+  const mlDevLine = L.polyline([], {
+    color: '#ff2a4b', weight: 3.0, dashArray: '6 4', opacity: 0.96, interactive: false
+  }).addTo(mlGroup);
+  const mlExpLbl = L.marker([59.9, 25.5], {
+    interactive: false,
+    icon: L.divIcon({ className: '', html: '', iconSize: null })
+  }).addTo(mlGroup);
+  const mlAlertLbl = L.marker([59.9, 25.5], {
+    interactive: false,
+    icon: L.divIcon({ className: '', html: '', iconSize: null })
+  }).addTo(mlGroup);
+
+  // 6. State & Selection
+  let selectedId = 'eagle';
+  let frame = 0; // 0..260
+  let playing = true;
+  let speedMult = 1;
+  let zoomedOnAnomaly = false;
+  let isZooming = false;
+  map.on('zoomstart', () => { isZooming = true; });
+  map.on('zoomend', () => { isZooming = false; renderFrame(); });
+  const OVERVIEW_CENTER = [59.84, 25.18];
+  const OVERVIEW_ZOOM = 9.25;
+  const MAX_FRAME = VESSELS[0].track.length - 1;
+
+  function selectVessel(id) {
+    selectedId = id;
+    document.querySelectorAll('.v-tab').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.vid === id);
+    });
+    renderFrame();
+  }
+  document.querySelectorAll('.v-tab').forEach(btn => {
+    btn.addEventListener('click', () => selectVessel(btn.dataset.vid));
+  });
+
+  // 7. Sparkline Canvas Renderers
+  function drawSogChart(track, idx) {
+    const cv = document.getElementById('chart-sog');
+    const ctx = cv.getContext('2d');
+    const W = cv.width, H = cv.height;
+    ctx.clearRect(0, 0, W, H);
+
+    // Subtle grid
+    ctx.strokeStyle = 'rgba(148,163,184,0.12)';
+    ctx.lineWidth = 1;
+    [0.25, 0.5, 0.75].forEach(f => {
+      ctx.beginPath(); ctx.moveTo(0, H * f); ctx.lineTo(W, H * f); ctx.stroke();
+    });
+
+    const maxSog = 16, minSog = 2;
+    const xOf = i => (i / MAX_FRAME) * (W - 8) + 4;
+    const yOf = s => H - 6 - ((Math.max(minSog, Math.min(maxSog, s)) - minSog) / (maxSog - minSog)) * (H - 12);
+
+    // ML Expected 95% CI shaded band (+-1.1 kn)
+    ctx.fillStyle = 'rgba(0, 229, 160, 0.14)';
+    ctx.beginPath();
+    for (let i = 0; i <= idx; i++) {
+      const x = xOf(i), y = yOf(track[i].expSog + 1.1);
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    }
+    for (let i = idx; i >= 0; i--) {
+      ctx.lineTo(xOf(i), yOf(track[i].expSog - 1.1));
+    }
+    ctx.closePath(); ctx.fill();
+
+    // ML Expected center line
+    ctx.strokeStyle = '#00e5a0'; ctx.lineWidth = 1.5; ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    for (let i = 0; i <= idx; i++) {
+      const x = xOf(i), y = yOf(track[i].expSog);
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    }
+    ctx.stroke(); ctx.setLineDash([]);
+
+    // Actual SOG line
+    const isDang = track[idx].z > 2.45;
+    ctx.strokeStyle = isDang ? '#ff2a4b' : '#4da6ff'; ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    for (let i = 0; i <= idx; i++) {
+      const x = xOf(i), y = yOf(track[i].sog);
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  function drawCrabChart(track, idx) {
+    const cv = document.getElementById('chart-crab');
+    const ctx = cv.getContext('2d');
+    const W = cv.width, H = cv.height;
+    ctx.clearRect(0, 0, W, H);
+
+    // 95% CI Z=2.45 threshold dashed line
+    const yThresh = H - 6 - (2.45 / 10) * (H - 12);
+    ctx.strokeStyle = 'rgba(255, 42, 75, 0.35)'; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(0, yThresh); ctx.lineTo(W, yThresh); ctx.stroke();
+    ctx.setLineDash([]);
+
+    const xOf = i => (i / MAX_FRAME) * (W - 8) + 4;
+    // Crab angle (0..20 deg)
+    ctx.strokeStyle = '#f5b82e'; ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    for (let i = 0; i <= idx; i++) {
+      const x = xOf(i), y = H - 6 - (Math.min(20, track[i].crab) / 20) * (H - 12);
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    // ML Z-score (0..10 sigma)
+    ctx.strokeStyle = '#ff5c77'; ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let i = 0; i <= idx; i++) {
+      const x = xOf(i), y = H - 6 - (Math.min(10, track[i].z) / 10) * (H - 12);
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  // 8. Render Frame
+  function renderFrame() {
+    const idx = Math.min(MAX_FRAME, Math.max(0, Math.floor(frame)));
+    document.getElementById('scrubber').value = ((idx / MAX_FRAME) * 100).toFixed(1);
+
+    const mins = Math.floor((idx / MAX_FRAME) * 55);
+    const secs = Math.floor(((idx / MAX_FRAME) * 55 - mins) * 60);
+    document.getElementById('hud-clock').textContent = `T+${String(mins).padStart(2,'0')}:${String(secs).padStart(2,'0')}`;
+
+    let alertCount = 0, anchorCount = 0;
+
+    VESSELS.forEach(v => {
+      const st = v.track[idx];
+      const ov = overlays[v.id];
+      const isAlert = st.z >= 2.45;
+      const isAnchor = st.anchorProb >= 0.70;
+      if (isAlert) alertCount++;
+      if (isAnchor) anchorCount++;
+
+      // Update trail (normal vessels & pre-drop tanker look completely normal; turns crimson only on anomaly!)
+      const trailCoords = v.track.slice(0, idx + 1).map(pt => [pt.lat, pt.lon]);
+      ov.trail.setLatLngs(trailCoords);
+      if (v.role === 'suspicious') {
+        ov.trail.setStyle({
+          color: isAnchor ? '#ff2a4b' : '#94a3b8',
+          weight: isAnchor ? 3.5 : 2,
+          opacity: isAnchor ? 0.95 : 0.48
+        });
+        ov.vecLine.setStyle({
+          weight: isAnchor ? 2.4 : 1.5,
+          opacity: isAnchor ? 0.92 : 0.42
+        });
+      }
+
+      // Update inertia / predicted vector line
+      ov.vecLine.setLatLngs([[st.lat, st.lon], [st.expLat, st.expLon]]);
+
+      // Update ship hull silhouette rotated to TRUE HEADING (cache key avoids 60fps DOM flicker!)
+      const hullColor = isAnchor ? '#ff2a4b' : (v.role === 'slowdown' && st.sog < 10 ? '#f5b82e' : v.color);
+      const deckColor = isAnchor ? '#991b2e' : '#3a4b5e';
+      const strokeColor = (v.id === selectedId && isAnchor) ? '#ffffff' : '#090e14';
+      const hdgRound = Math.round(st.hdg);
+      const iconKey = `${hullColor}|${strokeColor}|${isAnchor}|${hdgRound}`;
+      ov.marker.setLatLng([st.lat, st.lon]);
+      if (ov.lastIconKey !== iconKey) {
+        ov.lastIconKey = iconKey;
+        const pulseHtml = isAnchor ? '<div class="ship-pulse"></div>' : '';
+        const svg = shipHullSvg(hullColor, strokeColor, deckColor, hdgRound, v.len, v.wid);
+        ov.marker.setIcon(L.divIcon({
+          className: 'ship-mk',
+          html: `${pulseHtml}${svg}`,
+          iconSize: [v.len + 8, v.len + 8],
+          iconAnchor: [(v.len + 8) / 2, (v.len + 8) / 2]
+        }));
+      }
+
+      // Smooth zoom-in at p = 0.16 (while ship is STILL normal for 4s!), then reveal ML CI & alert once abnormal!
+      if (v.id === 'eagle') {
+        const shouldZoom = st.p >= 0.16;
+        if (shouldZoom && !zoomedOnAnomaly) {
+          zoomedOnAnomaly = true;
+          map.setView([59.93, 25.56], 11.25, { animate: true, duration: 1.0 });
+        } else if (!shouldZoom && zoomedOnAnomaly) {
+          zoomedOnAnomaly = false;
+          map.setView(OVERVIEW_CENTER, OVERVIEW_ZOOM, { animate: true, duration: 0.9 });
+        }
+
+        if (isAlert || isAnchor) {
+          mlExpCircle.setLatLng([st.expLat, st.expLon]).setStyle({ opacity: 0.95, fillOpacity: 0.16 });
+          mlExpLbl.setLatLng([st.expLat, st.expLon]);
+          if (ov.lastExpVisible !== true) {
+            ov.lastExpVisible = true;
+            mlExpLbl.setIcon(L.divIcon({
+              className: '',
+              html: '<div class="map-tag exp">ML Expected (95% CI)</div>',
+              iconSize: null, iconAnchor: [70, -24]
+            }));
+          }
+          mlDevLine.setLatLngs([[st.expLat, st.expLon], [st.lat, st.lon]]);
+          mlAlertLbl.setLatLng([st.lat, st.lon]);
+          const alertText = `⚓ ANCHOR-DRAG ${Math.round(st.anchorProb*100)}% · ${st.z.toFixed(1)}σ · ${st.sog.toFixed(1)} kn`;
+          if (ov.lastAlertText !== alertText) {
+            ov.lastAlertText = alertText;
+            mlAlertLbl.setIcon(L.divIcon({
+              className: '',
+              html: `<div class="map-tag alert">${alertText}</div>`,
+              iconSize: null, iconAnchor: [110, 40]
+            }));
+          }
+        } else {
+          mlExpCircle.setStyle({ opacity: 0, fillOpacity: 0 });
+          if (ov.lastExpVisible) {
+            ov.lastExpVisible = false;
+            mlExpLbl.setIcon(L.divIcon({ className: '', html: '', iconSize: null }));
+          }
+          mlDevLine.setLatLngs([]);
+          if (ov.lastAlertText) {
+            ov.lastAlertText = '';
+            mlAlertLbl.setIcon(L.divIcon({ className: '', html: '', iconSize: null }));
+          }
+        }
+      }
+    });
+
+    // Update top HUD
+    document.getElementById('hud-alerts').textContent = alertCount;
+    document.getElementById('hud-anchor').textContent = anchorCount;
+
+    // Update Right Dashboard for selected vessel
+    const sel = VESSELS.find(v => v.id === selectedId) || VESSELS[0];
+    const st = sel.track[idx];
+    const isDanger = st.anchorProb >= 0.70;
+    const isWarn = !isDanger && st.z >= 2.0;
+
+    const hdr = document.getElementById('dash-header');
+    hdr.classList.toggle('alert-active', isDanger);
+    document.getElementById('alert-tri').textContent = isDanger ? '⚠' : (isWarn ? '!' : '✓');
+    document.getElementById('dash-title').textContent = isDanger ? 'ANCHOR-DRAG ALERT' : 'ALERT SYSTEM';
+    document.getElementById('dash-sub').textContent = `${sel.name} · ${sel.type}`;
+    document.getElementById('ais-mmsi').textContent = `MMSI ${sel.mmsi || '230991000'}`;
+    const nsEl = document.getElementById('ais-navstat');
+    nsEl.textContent = isDanger ? 'navStat 0 · Under way (disguised)' : 'navStat 0 · Under way';
+    nsEl.className = 'ais-chip' + (isDanger ? ' warn' : '');
+
+    const badge = document.getElementById('status-badge');
+    badge.className = 'status-badge' + (isDanger ? ' danger' : (isWarn ? ' warn' : ''));
+    badge.textContent = isDanger ? 'HIGH RISK' : (isWarn ? 'SLOWDOWN' : 'NORMAL');
+
+    const bdot = document.getElementById('brand-dot');
+    bdot.style.background = alertCount > 0 ? 'var(--crimson)' : 'var(--emerald)';
+    bdot.style.boxShadow = alertCount > 0 ? '0 0 12px var(--crimson)' : '0 0 12px var(--emerald)';
+
+    document.getElementById('m-vxvy').textContent = `${st.vx.toFixed(1)}, ${st.vy.toFixed(1)} kn`;
+    document.getElementById('m-exp-vxvy').textContent = `ML Exp: ${st.expVx.toFixed(1)}, ${st.expVy.toFixed(1)}`;
+    document.getElementById('m-sog').textContent = `${st.sog.toFixed(1)} kn`;
+    document.getElementById('m-sog').style.color = isDanger ? 'var(--crimson)' : 'var(--text)';
+    document.getElementById('m-sog-sub').textContent = `ML Expected: ${st.expSog.toFixed(1)} kn`;
+
+    const cogNorm = ((st.cog % 360) + 360) % 360;
+    const hdgNorm = ((st.hdg % 360) + 360) % 360;
+    document.getElementById('m-cog').textContent = `${Math.round(cogNorm)}° / ${Math.round(hdgNorm)}°`;
+    document.getElementById('m-crab').textContent = `Crab |HDG−COG|: ${st.crab.toFixed(1)}°`;
+    document.getElementById('m-crab').style.color = st.crab > 6 ? 'var(--amber)' : 'var(--muted)';
+
+    document.getElementById('m-depth').textContent = `${Math.round(st.depth)} m`;
+    document.getElementById('m-cable').textContent = `${sel.cableName} · ${st.cableDistKm.toFixed(2)} km`;
+
+    const mlBox = document.getElementById('ml-box');
+    mlBox.classList.toggle('danger', isDanger);
+    const zEl = document.getElementById('m-z');
+    zEl.textContent = `${st.z.toFixed(1)}σ ${st.z >= 2.45 ? '(OUTSIDE 95% CI)' : '(inside 95% CI)'}`;
+    zEl.style.color = st.z >= 2.45 ? 'var(--crimson)' : 'var(--emerald)';
+
+    const pct = Math.round(st.anchorProb * 100);
+    const band = isDanger ? 'HIGH' : (st.anchorProb >= 0.35 ? 'MODERATE' : 'LOW');
+    const pEl = document.getElementById('m-anchor-prob');
+    pEl.textContent = `${band} (${pct}% · physics-sim)`;
+    pEl.style.color = isDanger ? 'var(--crimson)' : (st.anchorProb >= 0.35 ? 'var(--amber)' : 'var(--emerald)');
+
+    const fill = document.getElementById('prob-fill');
+    fill.style.width = `${Math.max(4, pct)}%`;
+    fill.style.background = isDanger ? 'var(--crimson)' : (st.anchorProb >= 0.35 ? 'var(--amber)' : 'var(--emerald)');
+
+    document.getElementById('m-verdict').textContent = isDanger
+      ? 'Braking + unilateral crab over shallow cable'
+      : (sel.role === 'slowdown' && st.sog < 10
+        ? 'Symmetric engine slowdown — no crab torque'
+        : 'Normal fairway transit — inertia matches flow');
+    document.getElementById('m-lead').textContent = isDanger ? '+27.8 min vs rule' : '95% CI: 2.45σ';
+
+    drawSogChart(sel.track, idx);
+    drawCrabChart(sel.track, idx);
+  }
+
+  // 9. Animation Loop (60fps smooth)
+  let lastTs = 0;
+  function tick(ts) {
+    if (!lastTs) lastTs = ts;
+    const dt = (ts - lastTs) / 1000;
+    lastTs = ts;
+    if (playing && !isZooming) {
+      frame += dt * 10.2 * speedMult; // ~25.5s loop: 4s overview -> zoom -> 4s normal -> ~17s red abnormal
+      if (frame > MAX_FRAME) frame = 0;
+      renderFrame();
+    }
+    requestAnimationFrame(tick);
+  }
+
+  // Controls
+  document.getElementById('btn-play').addEventListener('click', () => {
+    playing = !playing;
+    document.getElementById('btn-play').textContent = playing ? '⏸ Pause' : '▶ Play';
+  });
+  document.getElementById('btn-replay').addEventListener('click', () => {
+    frame = 0; playing = true;
+    document.getElementById('btn-play').textContent = '⏸ Pause';
+    renderFrame();
+  });
+  document.getElementById('btn-speed').addEventListener('click', () => {
+    speedMult = speedMult === 1 ? 2 : (speedMult === 2 ? 0.5 : 1);
+    document.getElementById('btn-speed').textContent = `${speedMult}×`;
+  });
+  document.getElementById('btn-panel').addEventListener('click', () => {
+    const dash = document.querySelector('.dashboard');
+    const hidden = dash.classList.toggle('hidden');
+    document.getElementById('btn-panel').textContent = hidden ? '◫ Show Panel' : '◫ Hide Panel';
+  });
+  document.getElementById('scrubber').addEventListener('input', e => {
+    playing = false;
+    document.getElementById('btn-play').textContent = '▶ Play';
+    frame = (parseFloat(e.target.value) / 100) * MAX_FRAME;
+    renderFrame();
+  });
+
+  renderFrame();
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
